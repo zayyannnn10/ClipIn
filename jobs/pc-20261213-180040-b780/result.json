@@ -1,0 +1,67 @@
+{
+ "job": "pc-20261213-180040-b780",
+ "title": "MEETING THE AVENGERS ON STREAM",
+ "channel": "Kai Cenat Live",
+ "source": "https://www.youtube.com/watch?v=EvQsm3loY4I",
+ "duration": 9833.0,
+ "created": 1797177640.3181877,
+ "finished": 1797181838.3842607,
+ "options": {
+  "length": "auto",
+  "count": 2,
+  "format": "9:16",
+  "layout": "fit",
+  "caption_style": "Clean",
+  "language": "auto",
+  "hook_on": true,
+  "tease_on": true,
+  "zoom": false,
+  "bar": false,
+  "thumbnail": true,
+  "bar_color": "FFFFFF",
+  "template": "",
+  "focus": "",
+  "mode": "range",
+  "range": [
+   2940.0,
+   3300.0
+  ]
+ },
+ "ai": "Claude (sonnet)",
+ "clips": [
+  {
+   "id": "c01",
+   "title": "He Gets Roasted for No Reason",
+   "hook": "Who is yelling at chat?",
+   "reason": "Strong conflict hook, funny escalating rant ('who the hell do you think you are') with a self-aware punchline about getting flamed - standalone and shareable.",
+   "score": 79,
+   "start": 3260.81,
+   "end": 3294.35,
+   "caption_style": "Clean",
+   "status": "done",
+   "error": "",
+   "yt": null,
+   "duration": 33.5,
+   "file": "jobs/pc-20261213-180040-b780/c01.mp4",
+   "thumb": "jobs/pc-20261213-180040-b780/c01.jpg"
+  },
+  {
+   "id": "c02",
+   "title": "He Thinks He Just Got Hacked",
+   "hook": "What did he just click?",
+   "reason": "Tight, chaotic, funny panic moment with immediate payoff of confusion - short but punchy and relatable tech-fail humor.",
+   "score": 67,
+   "start": 3057.45,
+   "end": 3073.55,
+   "caption_style": "Clean",
+   "status": "done",
+   "error": "",
+   "yt": null,
+   "duration": 16.1,
+   "file": "jobs/pc-20261213-180040-b780/c02.mp4",
+   "thumb": "jobs/pc-20261213-180040-b780/c02.jpg"
+  }
+ ],
+ "error": "",
+ "by": "laptop"
+}
