@@ -1,7 +1,7 @@
 /* ClipIn phone app. Talks only to GitHub: starts a cloud run with the link, follows its steps for live
    progress, and shows the finished clips from the `clips` branch. No AI keys on the phone. */
 'use strict';
-const VERSION = '1.8.0';
+const VERSION = '1.9.0';
 const $ = s => document.querySelector(s);
 const store = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('clipin.' + k)); return v ?? d; } catch { return d; } },
@@ -38,6 +38,10 @@ const LAYOUT_CARDS = [  // what each layout does, for the visual picker
   ['fit_big', 'Big + blur', 'Bigger video, blurred fill'], ['split_two', 'Split: 2 people', 'One person per half'],
   ['split_wide', 'Face + scene', 'Speaker top, scene below'], ['fit_black', 'Full + black', 'Whole video, black bars'],
   ['center', 'Center', 'Middle of the frame']];
+const MODES = [  // what to make: button text, what it does, what the big button says
+  ['ai', 'AI picks the best clips', 'The AI looks at the whole video.', 'Get clips'],
+  ['range', 'AI picks in a time range', 'The video opens first. Pick a part, and the AI only looks there.', 'Open video'],
+  ['manual', "I'll trim one clip myself", 'The video opens in the trimmer. You pick the part, no AI picking.', 'Open trimmer']];
 const LANGS = [['auto', 'Any language'], ['en', 'English'], ['ur', 'Urdu'], ['hi', 'Hindi'], ['ar', 'Arabic'],
   ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['tr', 'Turkish']];
 const STEPS = [  // workflow step name, weight, what the phone says
@@ -148,7 +152,13 @@ function drawTemplates() {
   $('#templates').innerHTML = TEMPLATES.map(t => `<div class="tpl ${opts.template === t.id ? 'on' : ''}" data-id="${t.id}">
     <img src="${capImg(t.caption_style)}" alt="" loading="lazy"><b>${esc(t.name)}</b><span>${esc(t.desc)}</span></div>`).join('');
 }
+function drawMode() {
+  const m = MODES.find(x => x[0] === opts.mode) || MODES[0];
+  $('#modes').innerHTML = MODES.map(x => `<button data-m="${x[0]}" class="${x === m ? 'on' : ''}"><b>${esc(x[1])}</b><span>${esc(x[2])}</span></button>`).join('');
+  $('#goBtn').textContent = m[3];
+}
 function drawOptions() {
+  drawMode();
   drawTemplates();
   seg($('#seg-length'), LENGTHS, 'length');
   seg($('#seg-count'), COUNTS, 'count');
@@ -210,6 +220,8 @@ function wireOptions() {
     try { const t = (await navigator.clipboard.readText()).trim(); if (t) { $('#url').value = t; drawLayouts(); } else toast('Clipboard is empty'); }
     catch { toast('Long-press the box and tap Paste'); $('#url').focus(); }
   };
+  $('#modes').onclick = e => { const b = e.target.closest('button'); if (b) { opts.mode = b.dataset.m; saveOpts(); drawMode(); setMsg($('#goMsg'), ''); } };
+  Trim.wire();
   $('#goBtn').onclick = start;
   $('#url').onkeydown = e => { if (e.key === 'Enter') start(); };
 }
@@ -217,23 +229,26 @@ function wireOptions() {
 async function start() {
   const url = $('#url').value.trim(), msg = $('#goMsg');
   if (!/^https?:\/\/\S+$/i.test(url)) { setMsg(msg, 'Paste a video link first (https://...).', 'err'); return; }
+  if (opts.mode === 'range' || opts.mode === 'manual') { setMsg(msg, ''); $('#url').blur(); Trim.open(opts.mode, url); return; }
   if (pending.some(p => p.url === url && Date.now() - p.created < 60e3)) { toast('Already making clips from this link'); showTab('clips'); return; }
+  $('#goBtn').disabled = true; setMsg(msg, 'Sending to the cloud...');
+  try { await submit(url, { mode: 'ai' }); setMsg(msg, ''); }
+  catch (e) { setMsg(msg, e.message, 'err'); }
+  finally { $('#goBtn').disabled = false; }
+}
+async function submit(url, extra) {               // start the cloud job (throws with a readable message)
   const job = 'j' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const payload = { url, length: opts.length, count: opts.count, format: opts.format, layout: opts.layout,
     caption_style: opts.caption_style, hook_on: opts.hook_on, tease_on: opts.tease_on !== false, zoom: opts.zoom,
     bar: opts.bar, bar_color: opts.bar_color, language: opts.language, focus: (opts.focus || '').trim(),
-    niche: String(store.get('niche', '')).trim(), template: opts.template };
-  $('#goBtn').disabled = true; setMsg(msg, 'Sending to the cloud...');
-  try {
-    await gh(`${repo()}/actions/workflows/clip.yml/dispatches`, { method: 'POST',
-      body: { ref: cfg.branch || 'main', inputs: { job, options: JSON.stringify(payload) } } });
-    pending.unshift({ job, url, created: Date.now(), stage: 'Waiting for a cloud computer', pct: 0 });
-    store.set('pending', pending);
-    $('#url').value = ''; setMsg(msg, '');
-    toast('Started! It shows in Clips. You can leave the app.', 3500);
-    drawActive(); showTab('clips'); schedule(3000);
-  } catch (e) { setMsg(msg, e.message, 'err'); }
-  finally { $('#goBtn').disabled = false; }
+    niche: String(store.get('niche', '')).trim(), template: opts.template, ...extra };
+  await gh(`${repo()}/actions/workflows/clip.yml/dispatches`, { method: 'POST',
+    body: { ref: cfg.branch || 'main', inputs: { job, options: JSON.stringify(payload) } } });
+  pending.unshift({ job, url, created: Date.now(), stage: 'Waiting for a cloud computer', pct: 0 });
+  store.set('pending', pending);
+  $('#url').value = ''; drawLayouts();
+  toast('Started! It shows in Clips. You can leave the app.', 3500);
+  drawActive(); showTab('clips'); schedule(3000);
 }
 
 const ACTIVE = new Set(['working', 'laptop', 'laptop-working']);    // jobs still being made
@@ -400,7 +415,7 @@ async function drawJobs() {
     box.innerHTML = list.map(j => {
       const working = j.status === 'starting' || ACTIVE.has(j.status);
       const meta = working ? `<span class="live-dot"></span>${esc(stageOf(j))}<button class="cancel" data-cancel="${esc(j.job)}">Cancel</button>`
-        : `${j.created ? ago(j.created * 1000) : ''}${j.error ? '' : ` · ${j.clips} clips`}${j.by === 'laptop' ? ' · made on your laptop' : ''}<button class="cancel" data-clear="${esc(j.job)}">Clear</button>`;
+        : `${j.created ? ago(j.created * 1000) : ''}${j.error ? '' : ` · ${j.clips} clip${j.clips === 1 ? '' : 's'}`}${j.by === 'laptop' ? ' · made on your laptop' : ''}<button class="cancel" data-clear="${esc(j.job)}">Clear</button>`;
       return `<div class="job" data-job="${esc(j.job)}">
         <h3>${esc(j.title || 'Untitled video')}</h3><div class="meta">${meta}</div>
         ${j.status === 'cancelled' ? '<div class="err muted-err">Cancelled</div>' : j.error ? `<div class="err">${esc(j.error)}</div>` : `<div class="thumbs">${working ? skeletons(3) : ''}</div>`}
@@ -419,6 +434,8 @@ async function drawJobs() {
     getResult(j.job, working).then(res => fillThumbs(box, j, res, working)).catch(() => { });
   }
 }
+const scoreBox = c => c.manual ? '<div class="score"><small>PICKED</small><b>You</b></div>'   // your own clip has no AI score
+  : `<div class="score"><small>SCORE</small><b>${c.score}</b></div>`;
 function skeletons(n) { return Array.from({ length: n }, () => '<div class="thumb making"><span>Making…</span></div>').join(''); }
 function fillThumbs(box, j, res, working) {
   const el = box.querySelector(`.job[data-job="${j.job}"] .thumbs`);
@@ -431,8 +448,8 @@ function fillThumbs(box, j, res, working) {
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   el.innerHTML = ready.map((c, i) => `<div class="thumb ${cls}" data-i="${i}"><img alt="" loading="lazy">
-      <div class="dur">${mmss(c.duration)}</div><div class="score"><small>SCORE</small><b>${c.score}</b></div></div>`).join('')
-    + waiting.map(c => `<div class="thumb ${cls} making"><span>Making…</span><div class="score"><small>SCORE</small><b>${c.score}</b></div></div>`).join('');
+      <div class="dur">${mmss(c.duration)}</div>${scoreBox(c)}</div>`).join('')
+    + waiting.map(c => `<div class="thumb ${cls} making"><span>Making…</span>${scoreBox(c)}</div>`).join('');
   el.onclick = e => { const t = e.target.closest('.thumb[data-i]'); if (t) openPlayer({ ...res, clips: ready }, +t.dataset.i); };
   [...el.querySelectorAll('img')].forEach(async (img, i) => { if (ready[i].thumb) img.src = await mediaUrl(ready[i].thumb); });
 }
@@ -455,7 +472,7 @@ function openPlayer(res, start) {
   const slides = $('#slides');
   slides.innerHTML = clips.map((c, i) => `<section class="slide" data-i="${i}">
       <img class="poster" alt="" style="position:absolute;inset:0;width:100%;height:100%;object-fit:contain">
-      <div class="info"><div class="score"><small>SCORE</small><b>${c.score}</b></div>
+      <div class="info">${scoreBox(c)}
         <b>${esc(details(c).title)}</b>
         <div class="tags">${esc(details(c).tags)}</div></div>
       <div class="actions">

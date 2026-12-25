@@ -215,8 +215,15 @@ def render_clip(pdir: Path, proj, clip, transcript, on_progress):
                  f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1[v0]")
     if chain is None:
         layout = "center"
-        centers = np.full(n, sw / 2.0)
-        chain = _follow(cdir, "cmds.txt", "crop@a", centers, fps, cw, sh, sw, sh, W, H, zoom) + "[v0]"
+        # a crop the user placed on the project page ("Make your own clip"): crop_x/crop_y are the box's
+        # centre as a fraction of the picture, crop_zoom > 1 is a tighter box; otherwise the middle
+        centers = np.full(n, float(clip.get("crop_x", 0.5)) * sw)
+        cz = min(3.0, max(1.0, float(clip.get("crop_zoom", 1.0))))
+        y_c = None
+        if cz > 1.001:
+            zoom = (zoom if zoom is not None else np.ones(n)) * cz
+            y_c = float(clip.get("crop_y", 0.5)) * sh - 0.08 * sh / cz   # write_cmds puts y at y_c - 0.42 h
+        chain = _follow(cdir, "cmds.txt", "crop@a", centers, fps, cw, sh, sw, sh, W, H, zoom, y_c) + "[v0]"
 
     # captions + hook text (over the seam for split screens)
     ass = cdir / "captions.ass"

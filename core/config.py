@@ -48,7 +48,8 @@ DEFAULTS = {
         "export_dir": str(Path.home() / "Videos"),   # only where the Download dialog starts
     },
     "new": {                           # last choices on the New clips page
-        "length": "auto",              # auto = tight: the shortest length that holds the moment (15-45 s)
+        "mode": "ai",                  # ai = AI picks | range = AI picks inside a time range | manual = I trim
+        "length": "auto",             # auto = tight: the shortest length that holds the moment (15-45 s)
         "count": 6,
         "format": "9:16",
         "layout": "auto",

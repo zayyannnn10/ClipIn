@@ -47,6 +47,7 @@
              placeholder="Paste a YouTube link">
       <button id="pasteBtn" class="btn ghost small">Paste</button>
     </div>
+    <div class="modes" id="modes"></div>
     <button id="goBtn" class="btn primary wide big">Get clips</button>
     <p id="goMsg" class="msg"></p>
 
@@ -125,6 +126,53 @@
   </nav>
 </main>
 
+<!-- trimmer: watch the video, pick a part (range for the AI, or your own clip) -->
+<div id="trimmer" class="trimmer hidden">
+  <div class="tr-head"><button id="trClose" class="btn ghost small">Close</button><b id="trTitle"></b></div>
+  <div class="tr-screen">
+    <div id="trVideo"></div>
+    <div id="trCrop" class="tr-crop hidden"><i></i></div>
+  </div>
+  <p id="trHint" class="tr-hint hidden">Tap the video once to start it</p>
+  <div class="tr-row">
+    <button id="trPlay" class="btn small">Play</button>
+    <button id="trPart" class="btn small">Play my part</button>
+    <b id="trNow" class="tr-now">0:00.0</b>
+  </div>
+  <p id="trWait" class="tr-wait"></p>
+  <div id="trLines" class="card tr-card hidden">
+    <div class="tr-lab"><span>Whole video</span><em>tap to jump</em></div>
+    <canvas id="trWhole" class="tr-whole"></canvas>
+    <div class="tr-lab"><span id="trLab"></span><em id="trShow"></em></div>
+    <canvas id="trFine" class="tr-fine"></canvas>
+    <div class="tr-zoom">
+      <button id="trOut" class="btn small" aria-label="Zoom out">−</button>
+      <input id="trZoom" type="range" min="0" max="1000" aria-label="Zoom">
+      <button id="trIn" class="btn small" aria-label="Zoom in">+</button>
+      <button id="trFit" class="btn small">Fit</button>
+      <button id="trAll" class="btn small">All</button>
+    </div>
+    <div class="tr-row two">
+      <button id="trStart" class="btn small">Set start here</button>
+      <button id="trEnd" class="btn small">Set end here</button>
+    </div>
+  </div>
+  <div class="tr-times">
+    <input id="trFrom" type="text" inputmode="text" autocomplete="off" aria-label="Start time">
+    <span>to</span>
+    <input id="trTo" type="text" inputmode="text" autocomplete="off" aria-label="End time">
+    <b id="trLen"></b>
+  </div>
+  <div id="trOwn" class="hidden">
+    <div class="section-title">Layout</div>
+    <div class="seg" id="trLays"></div>
+    <p id="trTip" class="muted small tr-tip"></p>
+    <div class="section-title">Hook text (optional)</div>
+    <input id="trHook" type="text" maxlength="120" placeholder="e.g. He did NOT expect this">
+  </div>
+  <div class="tr-foot"><p id="trMsg" class="msg"></p><button id="trGo" class="btn primary wide big"></button></div>
+</div>
+
 <!-- full-screen clip player (swipe up/down) -->
 <div id="player" class="player hidden">
   <button id="closePlayer" class="icon-btn close" aria-label="Close">✕</button>
@@ -151,6 +199,7 @@
 </div>
 
 <div id="toast" class="toast"></div>
+<script src="trim.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

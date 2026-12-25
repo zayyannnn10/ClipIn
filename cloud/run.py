@@ -25,7 +25,7 @@ JOB = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("JOB_ID", "local"))[:40] or "
 PDIR = ROOT / "projects" / JOB
 OPTS = {"length": "auto", "count": 6, "format": "9:16", "layout": "auto", "caption_style": "Bold Pop",
         "hook_on": True, "tease_on": True, "zoom": False, "bar": False, "bar_color": "FFFFFF", "language": "auto",
-        "focus": "", "niche": ""}
+        "focus": "", "niche": "", "mode": "ai", "range": None, "clip": None}
 CREATED = time.time()
 
 
@@ -144,13 +144,23 @@ def transcribe():
 
 
 def highlights():
-    from core import highlights as hl
+    from core import highlights as hl, pick
     p = load()
     t = json.loads((PDIR / "transcript.json").read_text(encoding="utf-8"))
     o = p["options"]
+    own = pick.own_clip(o, t, p.get("duration"))            # "I'll trim one clip myself": no AI picking
+    if own:
+        p["clips"], p["ai_used"], p["niche"], p["niche_fit"] = [own], "you", o.get("niche", ""), None
+        save(p)
+        say(f"Your own clip: {project.fmt_time(own['start'])} to {project.fmt_time(own['end'])}")
+        partial(p, "Making your clip")
+        return
+    rng = pick.time_range(o, p.get("duration"))             # "AI picks clips in a time range"
+    t, heat = pick.restrict(t, p.get("heatmap"), rng)
     clips, used = hl.find(t, p.get("title", ""), int(o.get("count", 6)), o.get("length", "auto"),
-                          o.get("focus", ""), lambda f, m="": say(m) if m else None, heatmap=p.get("heatmap"),
+                          o.get("focus", ""), lambda f, m="": say(m) if m else None, heatmap=heat,
                           niche=o.get("niche", ""))
+    clips = pick.inside(clips, rng)
     for c in clips:
         c.update(status="queued", layout=o.get("layout", "auto"), caption_style=o.get("caption_style", "Bold Pop"),
                  hook_on=bool(o.get("hook_on", True)))

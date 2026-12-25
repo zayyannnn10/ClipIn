@@ -168,7 +168,7 @@ def build(job, p, by="cloud"):
     files, clips = [], []
     for c in p.get("clips", []):
         item = {k: c.get(k) for k in ("id", "title", "hook", "reason", "score", "start", "end", "caption_style",
-                                      "status", "error", "yt")}
+                                      "status", "error", "yt", "manual")}
         item["duration"] = round(float(c["end"]) - float(c["start"]), 1)
         if c.get("status") == "done" and Path(c.get("file", "")).exists():
             try:

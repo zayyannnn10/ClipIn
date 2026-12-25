@@ -181,6 +181,42 @@ def fetch(url, outdir: Path, on_progress, section=None, name="source", audio=Fal
     }
 
 
+# YouTube sends picture and sound separately; HLS (segmented) jumps to any moment fastest
+PREVIEW_FMT = ("bv*[height<=360][vcodec^=avc1][protocol=m3u8_native]+ba[protocol=m3u8_native]/"
+               "bv*[height<=360][vcodec^=avc1]+ba[ext=m4a]/bv*[height<=480]+ba/b[height<=480]/b")
+
+
+def preview_url(url):
+    """Direct links to a small (360p) copy of the video for the preview player: (picture, sound or None).
+    Nothing is downloaded: the player streams it and jumps to any moment. The links work for a few hours."""
+    from core.deps import require
+    yt_dlp = require("yt_dlp", lambda m: None)
+    opts = {"quiet": True, "no_warnings": True, "noplaylist": True, "logger": _Logger(), "format": PREVIEW_FMT}
+
+    def look(extra):
+        with yt_dlp.YoutubeDL({**opts, **extra}) as y:
+            info = y.extract_info(url, download=False)
+        parts = info.get("requested_formats") or [info]
+        video = next((f["url"] for f in parts if f.get("vcodec") not in (None, "none") and f.get("url")), None)
+        audio = next((f["url"] for f in parts if f.get("vcodec") in (None, "none") and f.get("url")), None)
+        if not video:
+            raise RuntimeError("no picture stream")
+        return video, (audio if audio != video else None)
+
+    tries = [{}] + [{"extractor_args": {"youtube": {"player_client": c}}} for c in CLIENT_FALLBACKS[:3]]
+    cookies = _cookie_opts()
+    if cookies:
+        tries.append(cookies)
+    last = ""
+    for extra in tries:
+        try:
+            return look(extra)
+        except Exception as e:
+            last = str(e).replace("ERROR: ", "")
+            log.warning("preview link: %s", last[:160])
+    raise RuntimeError(f"Couldn't load the video preview: {last[:200]}")
+
+
 def fetch_audio(url, outdir: Path, on_progress):
     """Only the sound of a video (for transcribing when it has no subtitles)."""
     path, _ = fetch(url, outdir, on_progress, name="audio", audio=True)
