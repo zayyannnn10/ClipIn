@@ -351,3 +351,11 @@ details.more summary { font-weight: 800; }
 .tr-hint { margin-top: 8px; }
 .tr-hint.hidden { display: block !important; visibility: hidden; }   /* keeps its space, so nothing jumps */
 .tr-hint + .tr-row { margin-top: 6px; }
+
+/* upload to YouTube: the thumbnail and how to choose it */
+.up-row { display: flex; gap: 14px; margin: 12px 0 10px; align-items: flex-start; }
+.up-row img { flex: 0 0 116px; width: 116px; aspect-ratio: 9/16; object-fit: cover; border-radius: 14px; background: #17171c; }
+.up-row > div { min-width: 0; flex: 1; }
+.up-row b { overflow-wrap: anywhere; }
+.up-row ol { margin: 10px 0 0; padding-left: 20px; font-size: 14.5px; line-height: 1.4; }
+.up-row li { margin-bottom: 8px; }

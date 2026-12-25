@@ -26,6 +26,9 @@ from pathlib import Path
 KEEP_JOBS = 20
 BUDGET = 3 * 1024 ** 3                         # the clips branch stays under ~3 GB: oldest jobs go first
 PHONE_MAX = 40 * 1024 ** 2                     # clips bigger than this get a lighter phone copy
+COVER_S = 0.6                                  # how long the thumbnail shows at the very end of the phone copy
+COVER_COPY = "phone_cover.mp4"
+SHORTS_MAX = 180.0
 
 
 class Cancelled(Exception):
@@ -96,21 +99,54 @@ def _fit_budget(w, index):
     return keep
 
 
-def phone_copy(file):
-    """A lighter copy for the phone (same 1080x1920, ~5 Mbit/s) when the clip is big. Cached next to the clip."""
+def phone_copy(file, cover=None):
+    """The clip as the phone gets it: 1080x1920, small enough for GitHub, and with the thumbnail as the very last
+    COVER_S seconds. The YouTube app on a phone picks a thumbnail from the video's own frames, so this is how our
+    thumbnail can be chosen there. Without a cover, small clips are sent as they are. Cached next to the clip."""
     from core import media
     src = Path(file)
-    if src.stat().st_size <= PHONE_MAX:
+    cover = Path(cover) if cover and Path(cover).exists() else None
+    if not cover and src.stat().st_size <= PHONE_MAX:
         return src
-    out = src.with_name("phone.mp4")
-    if out.exists() and out.stat().st_mtime >= src.stat().st_mtime:
+    out = src.with_name(COVER_COPY if cover else "phone.mp4")
+    newest = max(f.stat().st_mtime for f in (src, cover) if f)
+    if out.exists() and out.stat().st_mtime >= newest:
         return out
+    info = media.probe(src)
+    dur = max(1.0, info["duration"])
+    mbit = 8 / 1e6 / dur
+    size = src.stat().st_size
+    rate = 6.0 if size > PHONE_MAX else min(12.0, size * mbit * 1.1)       # small clips keep their quality
+    rate = min(rate, 85 * 1024 ** 2 * mbit)                                # GitHub refuses files over 100 MB
+    limit = ["-maxrate", f"{rate:.2f}M", "-bufsize", f"{rate * 2:.2f}M", "-profile:v", "high"]
+    v = (["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "27" if size > PHONE_MAX else "23",
+          "-b:v", f"{rate * 0.83:.2f}M", *limit]
+         if media.nvenc_ok() else ["-c:v", "libx264", "-preset", "veryfast", "-crf", "25" if size > PHONE_MAX else "22", *limit])
     tmp = src.with_name("phone.tmp.mp4")
-    v = (["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", "27", "-b:v", "5M", "-maxrate", "6M",
-          "-bufsize", "12M", "-profile:v", "high"] if media.nvenc_ok() else
-         ["-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-maxrate", "6M", "-bufsize", "12M"])
-    media.run(["-i", str(src), *v, "-c:a", "copy", "-movflags", "+faststart", tmp.name], cwd=str(src.parent))
-    tmp.replace(out)
+    if not cover:
+        args = ["-i", src, *v, "-c:a", "copy"]
+    else:
+        w, h, fps = info["width"], info["height"], f"{info['fps']:.3f}"
+        body = SHORTS_MAX - COVER_S if SHORTS_MAX - COVER_S < dur <= SHORTS_MAX + 0.5 else dur   # stay a Short
+        same = f"fps={fps},format=yuv420p,setsar=1,settb=AVTB"
+        args = ["-t", f"{body:.3f}", "-i", src, "-loop", "1", "-framerate", fps, "-t", COVER_S, "-i", cover]
+        graph = (f"[0:v]{same}[a];[1:v]scale={w}:{h}:force_original_aspect_ratio=increase:out_range=tv,"
+                 f"crop={w}:{h},{same}[b];")
+        if info["has_audio"]:
+            sound = "aresample=48000,aformat=channel_layouts=stereo"
+            args += ["-f", "lavfi", "-t", COVER_S, "-i", "anullsrc=r=48000:cl=stereo"]
+            graph += f"[0:a]{sound}[s];[2:a]{sound}[q];[a][s][b][q]concat=n=2:v=1:a=1[v][o]"
+            args += ["-filter_complex", graph, "-map", "[v]", "-map", "[o]", "-c:a", "aac", "-b:a", "192k"]
+        else:
+            args += ["-filter_complex", graph + "[a][b]concat=n=2:v=1:a=0[v]", "-map", "[v]"]
+        args += ["-r", fps, *v]
+    try:
+        media.run([*args, "-movflags", "+faststart", tmp.name], cwd=str(src.parent))
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if cover:
+        src.with_name("phone.mp4").unlink(missing_ok=True)       # the older copy, without the thumbnail
     return out
 
 
@@ -171,13 +207,17 @@ def build(job, p, by="cloud"):
                                       "status", "error", "yt", "manual")}
         item["duration"] = round(float(c["end"]) - float(c["start"]), 1)
         if c.get("status") == "done" and Path(c.get("file", "")).exists():
+            cover = c.get("cover") if c.get("cover") and Path(c["cover"]).exists() else None
             try:
-                vid = phone_copy(c["file"])
-            except Exception:                          # no lighter copy: send the clip itself
+                vid = phone_copy(c["file"], cover)
+            except Exception as e:                     # no phone copy: send the clip itself
+                from core.log import log
+                log.warning("phone copy of %s failed: %s", c.get("id"), e)
                 vid = Path(c["file"])
+            item["cover_end"] = vid.name == COVER_COPY  # the phone then says "slide to the end"
             files.append((str(vid), f"{c['id']}.mp4"))
             item["file"] = f"jobs/{job}/{c['id']}.mp4"
-            pic = c.get("cover") if c.get("cover") and Path(c["cover"]).exists() else c.get("thumb")
+            pic = cover or c.get("thumb")
             if pic and Path(pic).exists():
                 files.append((pic, f"{c['id']}.jpg"))
                 item["thumb"] = f"jobs/{job}/{c['id']}.jpg"

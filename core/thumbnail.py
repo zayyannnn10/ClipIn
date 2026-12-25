@@ -195,7 +195,10 @@ def make(cdir, clip, layout="", style="Bold", text=None, frame=None):
         chosen = ranked[0]
     text = short_text(clip) if text is None else text
     out = cdir / "cover.jpg"
-    compose(chosen[1], text, out, style, chosen[2], layout)
+    from PIL import Image
+    with Image.open(chosen[1]) as im:                  # square and wide clips keep their own shape
+        size = im.size if im.width * 16 > im.height * 9 * 1.05 else (1080, 1920)
+    compose(chosen[1], text, out, style, chosen[2], layout, size)
     log.info("Thumbnail for %s: %s, \"%s\" (%s)", clip.get("id"), Path(chosen[1]).name, text, style)
     return {"cover": str(out), "cover_text": text, "cover_style": style, "cover_frame": Path(chosen[1]).name,
             "cover_frames": [Path(r[1]).name for r in ranked]}

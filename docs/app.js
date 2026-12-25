@@ -1,7 +1,7 @@
 /* ClipIn phone app. Talks only to GitHub: starts a cloud run with the link, follows its steps for live
    progress, and shows the finished clips from the `clips` branch. No AI keys on the phone. */
 'use strict';
-const VERSION = '1.9.0';
+const VERSION = '1.10.0';
 const $ = s => document.querySelector(s);
 const store = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('clipin.' + k)); return v ?? d; } catch { return d; } },
@@ -512,8 +512,12 @@ async function prepare(c, slide) {          // download the clip ahead, so Share
   if (blobs.has(c.file)) return ready(slide);
   try {
     const r = await fetch(await mediaUrl(c.file)); const b = await r.blob();
+    if (c.thumb && !blobs.has(c.thumb)) {
+      const t = await fetch(await mediaUrl(c.thumb)).catch(() => null);
+      if (t?.ok) blobs.set(c.thumb, await t.blob());
+    }
     blobs.set(c.file, b); ready(slide);
-    if (blobs.size > 6) blobs.delete(blobs.keys().next().value);
+    if (blobs.size > 12) blobs.delete(blobs.keys().next().value);
   } catch { }
 }
 function ready(slide) { slide?.querySelectorAll('.act.wait').forEach(b => b.classList.remove('wait')); }
@@ -527,7 +531,12 @@ function onAction(e) {
   const a = b.dataset.a;
   if (a === 'tags') return copy(d.tags, 'Hashtags');
   if (a === 'info') return openSheet(c);
-  const blob = blobs.get(c.file);
+  if (!blobs.get(c.file)) return toast('Getting the clip ready, try again in a second');
+  if (a === 'yt') return openUpload(c);
+  shareClip(c, a);
+}
+function shareClip(c, a) {
+  const d = details(c), blob = blobs.get(c.file);
   if (!blob) return toast('Getting the clip ready, try again in a second');
   const name = (d.title || 'clip').replace(/[^\w\- ]+/g, '').slice(0, 50).trim() + '.mp4';
   const file = new File([blob], name || 'clip.mp4', { type: 'video/mp4' });
@@ -541,6 +550,39 @@ function onAction(e) {
   } else {
     window.open(URL.createObjectURL(blob), '_blank');
     toast('Long-press the video to save it', 3500);
+  }
+}
+// Before YouTube opens: show the thumbnail and how to choose it. Sharing passes only the video on, so the
+// thumbnail is also the clip's last frame (core/clipsbranch.py), where YouTube's own picker can reach it.
+async function openUpload(c) {
+  $('#upTitle').textContent = details(c).title;
+  $('#upSteps').innerHTML = (c.cover_end
+    ? ['Tap <b>Open YouTube</b> and pick YouTube in the list.',
+      'On the last screen, tap the <b>pencil ✎</b> on the small picture.',
+      'Slide <b>all the way to the end</b>. This thumbnail is there. Tap Done.']
+    : ['This clip was sent before thumbnails were added to the video.',
+      'Tap <b>Save thumbnail</b> to keep the picture in Photos.',
+      'If your channel can use its own pictures, add it in the <b>YouTube Studio</b> app.'])
+    .map(s => `<li>${s}</li>`).join('');
+  $('#upGo').onclick = () => shareClip(c, 'yt');
+  $('#upSave').onclick = () => shareThumb(c);
+  $('#upSave').classList.toggle('hidden', !c.thumb);
+  $('#upload').classList.remove('hidden');
+  video.pause();
+  $('#upPic').removeAttribute('src');
+  if (c.thumb) $('#upPic').src = await mediaUrl(c.thumb);
+}
+function closeUpload() { $('#upload').classList.add('hidden'); if (current) video.play().catch(() => { }); }
+function shareThumb(c) {
+  const blob = blobs.get(c.thumb);
+  if (!blob) return toast('Getting the thumbnail ready, try again in a second');
+  const file = new File([blob], 'thumbnail.jpg', { type: 'image/jpeg' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    navigator.share({ files: [file] }).catch(() => { });
+    toast('Pick "Save Image" to put it in Photos', 3000);
+  } else {
+    window.open(URL.createObjectURL(blob), '_blank');
+    toast('Long-press the picture to save it', 3500);
   }
 }
 function closePlayer() {
@@ -594,6 +636,8 @@ document.addEventListener('DOMContentLoaded', () => {
     toast('Updating...'); setTimeout(() => location.reload(), 800);
   };
   $('#closePlayer').onclick = closePlayer;
+  $('#upClose').onclick = closeUpload;
+  $('#upload').onclick = e => { if (e.target.id === 'upload') closeUpload(); };
   $('#closeSheet').onclick = () => $('#sheet').classList.add('hidden');
   $('#sheet').onclick = e => { if (e.target.id === 'sheet') $('#sheet').classList.add('hidden'); };
   document.addEventListener('visibilitychange', () => { if (!document.hidden && cfg) tick(); });
