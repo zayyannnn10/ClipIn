@@ -1,7 +1,7 @@
 /* ClipIn phone app. Talks only to GitHub: starts a cloud run with the link, follows its steps for live
    progress, and shows the finished clips from the `clips` branch. No AI keys on the phone. */
 'use strict';
-const VERSION = '1.10.0';
+const VERSION = '1.11.0';
 const $ = s => document.querySelector(s);
 const store = {
   get(k, d) { try { const v = JSON.parse(localStorage.getItem('clipin.' + k)); return v ?? d; } catch { return d; } },
@@ -403,8 +403,11 @@ async function getResult(job, fresh = false) {
 }
 
 // clips tab: jobs in progress first (clips appear one by one), then finished ones ----------------------------
+let clipView = store.get('clipView', 'videos');      // 'videos' or 'thumbs' (every video's thumbnails, to save)
 async function drawJobs() {
   const box = $('#jobs');
+  document.querySelectorAll('#clipView button').forEach(b => b.classList.toggle('on', b.dataset.v === clipView));
+  if (clipView === 'thumbs') return drawThumbs(box);
   const live = [...pending.map(p => ({ job: p.job, title: p.url, created: p.created / 1000, status: 'starting', stage: p.stage || 'Starting' })),
     ...activeJobs()];
   const list = [...live, ...finishedJobs()];
@@ -433,6 +436,90 @@ async function drawJobs() {
     if (working && !j.total) continue;            // moments not picked yet
     getResult(j.job, working).then(res => fillThumbs(box, j, res, working)).catch(() => { });
   }
+}
+// Thumbnails view: each video's thumbnails with a save button, and one button for all of them. A picture is
+// downloaded when it scrolls into view and kept, because the share menu only opens right after a tap.
+const pics = new Map();                             // thumbnail path -> Blob
+const seen = new IntersectionObserver(es => es.forEach(e => {
+  if (e.isIntersecting) { seen.unobserve(e.target); showPic(e.target); }
+}), { rootMargin: '300px' });
+async function getPic(path) {
+  if (!pics.has(path)) {
+    const r = await fetch(await mediaUrl(path));
+    if (!r.ok) throw new Error('Thumbnail not found');
+    pics.set(path, await r.blob());
+  }
+  return pics.get(path);
+}
+async function showPic(img) {
+  try { img.src = URL.createObjectURL(await getPic(img.dataset.src)); img.onload = () => URL.revokeObjectURL(img.src); }
+  catch { img.closest('.pic').classList.add('gone'); }
+}
+const picFile = (c, blob, n) => new File([blob],
+  `${n ? String(n).padStart(2, '0') + ' ' : ''}${(details(c).title || 'thumbnail').replace(/[^\w\- ]+/g, '').slice(0, 50).trim()}.jpg`, { type: 'image/jpeg' });
+async function drawThumbs(box) {
+  const jobs = [...activeJobs(), ...finishedJobs()].filter(j => j.clips && !j.local);
+  $('#clearAllBtn').classList.add('hidden');
+  const sig = 'thumbs|' + jobs.map(j => `${j.job}:${j.clips}`).join('|');
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  $('#jobsEmpty').classList.toggle('hidden', jobs.length > 0);
+  box.innerHTML = jobs.map(j => `<div class="job" data-job="${esc(j.job)}"><h3>${esc(j.title || 'Untitled video')}</h3>
+      <div class="meta pm">Getting the thumbnails…</div><div class="pics"></div></div>`).join('');
+  const lists = {};
+  box.onclick = e => {
+    const all = e.target.closest('[data-all]'); if (all) return saveAllPics(lists[all.dataset.all], all);
+    const p = e.target.closest('.pic'); if (p) saveOnePic(lists[p.closest('.job').dataset.job][+p.dataset.i]);
+  };
+  for (const j of jobs) {
+    getResult(j.job, ACTIVE.has(j.status)).then(res => {
+      const el = box.querySelector(`.job[data-job="${j.job}"]`);
+      if (!el || box.dataset.sig !== sig) return;
+      const clips = lists[j.job] = (res?.clips || []).filter(c => c.thumb);
+      const fmt = (res?.options || {}).format, cls = fmt === '1:1' ? 'sq' : fmt === '16:9' ? 'wide' : '';
+      el.querySelector('.meta').innerHTML = `<span>${clips.length} thumbnail${clips.length === 1 ? '' : 's'}</span>`
+        + (clips.length > 1 ? `<button class="btn primary small" data-all="${esc(j.job)}">Save all</button>` : '');
+      el.querySelector('.pics').innerHTML = clips.map((c, i) => `<button class="pic ${cls}" data-i="${i}" aria-label="Save thumbnail">
+        <img alt="" data-src="${esc(c.thumb)}"><span><svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 19h14"/></svg></span></button>`).join('');
+      el.querySelectorAll('.pics img').forEach(img => pics.has(img.dataset.src) ? showPic(img) : seen.observe(img));
+    }).catch(() => {
+      const m = box.querySelector(`.job[data-job="${j.job}"] .meta`); if (m) m.textContent = "Couldn't get the thumbnails. Tap Refresh.";
+      if (box.dataset.sig === sig) box.dataset.sig = '';
+    });
+  }
+}
+async function sharePics(files, hint) {
+  if (!(navigator.canShare && navigator.canShare({ files }))) {
+    for (const f of files) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+    }
+    return true;
+  }
+  toast(hint, 3500);
+  try { await navigator.share({ files }); return true; } catch (e) { return e.name !== 'NotAllowedError'; }   // false: tap again
+}
+async function saveOnePic(c) {
+  if (!c) return;
+  try {
+    if (!pics.has(c.thumb)) toast('Getting the thumbnail…');
+    if (!await sharePics([picFile(c, await getPic(c.thumb))], 'Pick "Save Image" to put it in Photos')) toast('Ready. Tap it again to save.');
+  } catch (e) { toast(e.message); }
+}
+async function saveAllPics(clips, btn) {
+  if (!clips || btn.disabled) return;
+  btn.disabled = true;
+  let again = false;
+  try {
+    let left = clips.filter(c => !pics.has(c.thumb));
+    while (left.length) {                          // a few at a time, with a counter
+      btn.textContent = `${clips.length - left.length} of ${clips.length}…`;
+      await Promise.all(left.splice(0, 5).map(c => getPic(c.thumb)));
+    }
+    again = !await sharePics(clips.map((c, i) => picFile(c, pics.get(c.thumb), i + 1)), `Pick "Save ${clips.length} Images" to put them in Photos`);
+    if (again) toast('Ready. Tap the button again to save.');
+  } catch (e) { toast("Couldn't get them all: " + e.message, 3500); }
+  btn.disabled = false; btn.textContent = again ? 'Save now' : 'Save all';
 }
 const scoreBox = c => c.manual ? '<div class="score"><small>PICKED</small><b>You</b></div>'   // your own clip has no AI score
   : `<div class="score"><small>SCORE</small><b>${c.score}</b></div>`;
@@ -628,6 +715,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#connectBtn').onclick = connect;
   wireOptions();
   document.querySelectorAll('.tabbar button').forEach(b => b.onclick = () => showTab(b.dataset.tab));
+  $('#clipView').onclick = e => {
+    const b = e.target.closest('button'); if (!b || b.dataset.v === clipView) return;
+    clipView = b.dataset.v; store.set('clipView', clipView); $('#jobs').dataset.sig = ''; $('#jobs').innerHTML = ''; drawJobs();
+  };
   $('#clearAllBtn').onclick = () => clearJobs(finishedJobs().map(j => j.job));
   $('#refreshBtn').onclick = () => loadIndex().then(drawJobs).then(() => toast('Up to date')).catch(e => toast(e.message));
   $('#reconnectBtn').onclick = () => { $('#code').value = ''; showConnect(); };
